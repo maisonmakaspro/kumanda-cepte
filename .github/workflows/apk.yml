@@ -1,0 +1,64 @@
+name: APK derle
+
+on:
+  push:
+    branches: [main]
+    paths: ['**.zip']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  derle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Zip'i ac
+        run: |
+          ZIP=kumanda-cepte.zip
+          [ -f "$ZIP" ] || ZIP=$(ls *.zip | head -1)
+          mkdir -p /tmp/kaynak && unzip -q -o "$ZIP" -d /tmp/kaynak
+          AYAR=$(find /tmp/kaynak -maxdepth 3 -name settings.gradle | head -1)
+          [ -n "$AYAR" ] || { echo "::error::Zip icinde proje yok"; exit 1; }
+          echo "PROJE=$(dirname "$AYAR")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: APK derle
+        run: |
+          set -o pipefail
+          cd "$PROJE"
+          gradle --no-daemon assembleRelease 2>&1 | tee /tmp/derleme.log
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/KumandaCepte.apk"
+
+      - name: Yayinla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: surum-${{ github.run_number }}
+          name: Kumanda Cepte ${{ github.run_number }}
+          files: KumandaCepte.apk
+          make_latest: true
+
+      - name: Derleme raporu
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SONUC: ${{ job.status }}
+        run: |
+          mkdir -p /tmp/rapor && cd /tmp/rapor
+          cp /tmp/derleme.log . 2>/dev/null || echo "Derleme baslamadi" > derleme.log
+          tail -n 120 derleme.log > son-satirlar.txt
+          echo "Derleme ${{ github.run_number }}: $SONUC" > ozet.txt
+          git init -q -b derleme-raporu
+          git add -A
+          git -c user.name=derleme -c user.email=derleme@users.noreply.github.com commit -qm "Derleme ${{ github.run_number }}: $SONUC"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" derleme-raporu
